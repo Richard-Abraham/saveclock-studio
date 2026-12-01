@@ -3,15 +3,20 @@
 import itertools
 import json
 from pathlib import Path
+from typing import Any
 from uuid import UUID
 
 import pytest
 
 from saveclock.adapters.stock.fake import FakeStockProvider
+from saveclock.adapters.stock.port import StockClip
 from saveclock.domain.plan_validator import blocking, validate_plan
 from saveclock.domain.planner import PlanError
+from saveclock.domain.ranking import top_k_count
+from saveclock.domain.vet_pool import VET_FACTOR
 from saveclock.errors import StockUnavailable
 from saveclock.services.draft import STAGES, run_draft
+from saveclock.services.footage import vet_and_rank
 from tests.integration.draft_harness import OWNER, Draft
 
 pytestmark = pytest.mark.integration
@@ -278,3 +283,88 @@ async def test_a_replan_leaves_the_length_notice_as_it_was(draft: Draft) -> None
     )
     await run_draft(draft.ctx, UUID(r.json()["job_id"]), OWNER, mode="replan")
     assert (await _flags(draft, pid))["length_reduced"] == before
+
+
+POOL_KEYWORDS = ["red", "green", "blue", "gold", "pink", "teal", "grey", "lime"]
+PER_POOL_KEYWORD = 20
+
+
+def _large_pool(
+    draft: Draft, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bad: int
+) -> tuple[list[int], list[tuple[str, ...]]]:
+    """20 clips for each of 8 keywords, found in the opposite of their provider id order. In every
+    keyword the first `bad` found claim to be large but are 480 wide, so the probe rejects them.
+    Returns the K values and the vetted ids the job used, in call order."""
+    source = Path(draft.ctx.settings.fake_stock_dir or "")
+    pool = tmp_path / "large-pool"
+    pool.mkdir()
+    clips = []
+    for kw in POOL_KEYWORDS:
+        for i in range(PER_POOL_KEYWORD):
+            name = f"{kw}-{PER_POOL_KEYWORD - 1 - i:02}"
+            real = "small_portrait" if i < bad else "red_portrait"
+            (pool / f"{name}.mp4").hardlink_to(source / f"{real}.mp4")
+            clips.append(
+                {"name": name, "width": 1080, "height": 1920, "duration_s": 10.0, "fps": 30}
+            )
+    (pool / "index.json").write_text(json.dumps({"clips": clips}))
+    draft.ctx.settings.fake_stock_dir = str(pool)
+
+    def by_keyword(
+        self: FakeStockProvider, query: str, *, page: int = 1, per_page: int = 40
+    ) -> list[StockClip]:
+        return [c for c in self._clips if c.provider_id.startswith(f"fake-{query}-")][:per_page]
+
+    monkeypatch.setattr(FakeStockProvider, "search", by_keyword)
+    needed: list[int] = []
+    vetted: list[tuple[str, ...]] = []
+
+    def count(cuts: int, factor: float) -> int:
+        needed.append(top_k_count(cuts, factor))
+        return needed[-1]
+
+    async def spy(*args: Any, **kw: Any) -> Any:
+        vetted.append(tuple(c.provider_id for c in kw["candidates"]))
+        return await vet_and_rank(*args, **kw)
+
+    monkeypatch.setattr("saveclock.services.draft.top_k_count", count)
+    monkeypatch.setattr("saveclock.services.draft.vet_and_rank", spy)
+    return needed, vetted
+
+
+async def _left_found(draft: Draft, pid: UUID) -> list[int]:
+    """Per keyword: how many of its candidates were touched (no longer `found`)."""
+    rows = await draft.sql(
+        "SELECT count(*) FROM clip_candidates WHERE project_id = $1 AND status <> 'found' "
+        "GROUP BY query",
+        pid,
+    )
+    return [int(r[0]) for r in rows]
+
+
+async def test_a_large_pool_is_vetted_only_up_to_twice_the_need(
+    draft: Draft, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    needed, vetted = _large_pool(draft, tmp_path, monkeypatch, bad=0)
+    pid = await draft.drafted(keywords_override=POOL_KEYWORDS)
+    total = len(POOL_KEYWORDS) * PER_POOL_KEYWORD
+    assert VET_FACTOR * needed[0] < total  # otherwise this test proves nothing
+    assert len(vetted) == 1
+    shares = await _left_found(draft, pid)
+    assert sum(shares) == VET_FACTOR * needed[0]
+    assert len(shares) == len(POOL_KEYWORDS)
+    assert max(shares) - min(shares) <= 1
+    reds = [c for c in vetted[0] if c.startswith("fake-red-")]
+    assert reds == [f"fake-red-{PER_POOL_KEYWORD - 1 - i:02}" for i in range(len(reds))]
+
+
+async def test_a_mostly_rejected_first_choice_is_widened_until_the_draft_works(
+    draft: Draft, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    needed, vetted = _large_pool(draft, tmp_path, monkeypatch, bad=14)
+    pid = await draft.drafted(keywords_override=POOL_KEYWORDS)
+    first = VET_FACTOR * needed[0]
+    assert len(vetted[0]) == first
+    assert len(vetted) >= 2
+    assert set(vetted[0]) <= set(vetted[1])  # wider, and the finished rows are read back
+    assert sum(await _left_found(draft, pid)) > first

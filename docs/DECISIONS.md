@@ -166,6 +166,7 @@ Any future feature that cannot meet this rule is rejected or redesigned rather t
 | Tasks, phases, traceability | ROADMAP.md (references thresholds, never restates different numbers) |
 
 ## 9. Changelog
+- **Plan 012 (2026-12-01):** a draft vets a bounded, fair set of clips. Measured 2026-11-30 (WSL Fedora 44, 8 threads, Pexels at 2 to 8 MB/s): 8 keywords found 260 candidates, the 180 s limit allowed about 42 per attempt, and 4 attempts ended `retries_exhausted` with 171 vetted, for a plan that used 28. The bound is a count (`VET_FACTOR = 2` x K, a hypothesis until `make eval-soak`), not a clock: a clock would make the ranking depend on the network.
 - **Rev 3.6 (2026-11-26):** §8g auto-detected concurrency/threads with overrides; Phase 0 trimmed (no golden set, labels, canary or speed run); FFmpeg pinned to BtbN 9.0.x GPL static by sha256.
 - **Rev 3.5 (2026-11-26):** §8f local-only edition: runs on the owner's machine, no VPS/Tailscale, ports on 127.0.0.1 with Host/Origin checks, keyless keywords by default, ADR-0014. Same day: web editor + `saveclock` CLI for Claude Code, keyword order explicit → Haiku-if-key → offline table.
 - **Rev 3.4 (2026-11-08):** §8e owner design choices: pulse on, sentence case, 540×960 preview, no report button.

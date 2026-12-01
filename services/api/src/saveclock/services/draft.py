@@ -32,6 +32,7 @@ from saveclock.domain.plan_hash import content_hash, with_hash
 from saveclock.domain.plan_ops import ReplanState
 from saveclock.domain.planner import BuiltPlan, PlanError
 from saveclock.domain.ranking import RankedClip, top_k_count
+from saveclock.domain.vet_pool import VET_FACTOR, choose
 from saveclock.errors import StockUnavailable
 from saveclock.ids import new_id
 from saveclock.models import ProjectStatus
@@ -205,15 +206,9 @@ async def _run(run: _Run, mode: Mode) -> None:
         async with run.stage("search"):
             await search(deps, user_id=user_id, project_id=project_id, keywords=keywords.keywords)
         async with run.stage("vet"):
-            async with ctx.sessionmaker() as session:
-                rows = await CandidateRepository(session).list_for_project(
-                    user_id=user_id, project_id=project_id
-                )
-            vetted = await vet_and_rank(
-                deps, user_id=user_id, project_id=project_id, candidates=rows
-            )
+            ranked = await _vet(run, deps, keywords.keywords, cuts)
         async with run.stage("normalize"):
-            await _normalize(run, deps, vetted.ranked, keywords.keywords, cuts)
+            await _normalize(run, deps, ranked, keywords.keywords, cuts)
     finally:
         if watch is not None:
             watch.cancel()
@@ -255,6 +250,29 @@ def _resolve_keywords(ctx: WorkerContext, redis: Redis, basis: plans.Basis) -> K
     )
     deps = KeywordDeps(ctx.settings, redis, build_llm(ctx))
     return resolve_keywords(deps, summary, project.options)
+
+
+async def _vet(
+    run: _Run, deps: FootageDeps, keywords: Sequence[str], cuts: int
+) -> list[RankedClip]:
+    """Vet about twice what the plan needs, evenly from every keyword; widen only while too few
+    clips pass. Finished rows are read back, so a wider pass costs only its new rows."""
+    needed = top_k_count(cuts, run.ctx.settings.topk_factor)
+    limit = VET_FACTOR * needed
+    while True:
+        async with run.ctx.sessionmaker() as session:
+            rows = await CandidateRepository(session).list_for_project(
+                user_id=run.user_id, project_id=run.project_id
+            )
+        rows.sort(key=lambda r: r.id)  # UUIDv7 = search order: the best matches come first
+        chosen = choose(rows, keywords, limit)
+        log.info("footage.vet_pool", candidates=len(rows), chosen=len(chosen), needed=needed)
+        vetted = await vet_and_rank(
+            deps, user_id=run.user_id, project_id=run.project_id, candidates=chosen
+        )
+        if len(vetted.ranked) >= needed or len(chosen) < limit:
+            return vetted.ranked
+        limit *= 2
 
 
 async def _normalize(
