@@ -16,10 +16,12 @@ import structlog
 from saveclock.adapters.blobstore.blob_keys import mezz_key, raw_key
 from saveclock.adapters.ffmpeg import FfCanceled, FfError, FfTimeout, build_mezz, probe_video
 from saveclock.adapters.heavy_lock import HeavyLockTimeout
+from saveclock.adapters.verify_media import blackdetect
 from saveclock.config import FOOTAGE_WAIT_S
 from saveclock.domain.framemath import FPS
 from saveclock.domain.ranking import RankedClip, top_k_count
 from saveclock.domain.stock_rules import RejectReason
+from saveclock.domain.verify import BLACK_BLOCK_FRAMES
 from saveclock.domain.video_checks import video_checks
 from saveclock.domain.windows import Window
 from saveclock.errors import ClipUnavailable
@@ -33,6 +35,7 @@ from saveclock.services.scratch import scratch_dir
 log = structlog.get_logger()
 
 ENCODE_CONCURRENCY = 2
+BLACK_TIMEOUT_S = 60  # part of NORMALIZE_HOLD_S
 FRAME_TOLERANCE = 1  # a mezzanine may differ from its window by one frame (the probed count wins)
 CHUNK = 1 << 20
 MAX_MEZZ_BYTES = 1 << 30
@@ -59,6 +62,7 @@ def _encode_and_check(
         try:
             build_mezz(ctx.tools, src, clip.window, out, cancel=deps.cancel)
             probe = probe_video(ctx.tools, out)
+            black = blackdetect(ctx.tools, out, BLACK_TIMEOUT_S)
         except (FfCanceled, FfTimeout):
             raise
         except FfError:
@@ -66,6 +70,8 @@ def _encode_and_check(
         checks = video_checks(probe, clip.window.frames, tolerance=FRAME_TOLERANCE)
         if not all(c.ok for c in checks):
             return RejectReason.FFPROBE_FAILED
+        if any(run >= BLACK_BLOCK_FRAMES for run in black):  # the render check would refuse it
+            return RejectReason.TOO_DARK
         frames = int(
             next(s for s in probe["streams"] if s["codec_type"] == "video")["nb_read_frames"]
         )

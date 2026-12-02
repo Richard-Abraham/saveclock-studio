@@ -204,7 +204,8 @@ export interface paths {
         /**
          * Patch Plan
          * @description Apply `ops` to the working version: 200 with the new plan. A replan-local edit is
-         *     synchronous and always allowed; `set_keywords` (exactly one op, project `draft_ready`) starts
+         *     synchronous and always allowed; `set_keywords` (exactly one op, project `draft_ready` or
+         *     `failed_render`) starts
          *     a replan job and answers 202 `{job_id}`; while a render runs it is 409 `conflict`.
          */
         patch: operations["patch_plan"];

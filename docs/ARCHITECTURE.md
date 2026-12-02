@@ -274,6 +274,8 @@ stateDiagram-v2
   validating --> failed_analysis: validation retries exhausted (plan 004 P4-7)
   failed_plan --> planning: POST /retry
   failed_render --> rendering: POST /retry (max 3 manual)
+  failed_render --> draft_ready: PATCH /plan, sync edit (plan 013)
+  failed_render --> planning: PATCH /plan, new keywords (plan 013)
   validating --> canceled: POST /cancel
   analyzing --> canceled: POST /cancel
   planning --> canceled: POST /cancel (no plan yet) / draft_ready (plan exists)

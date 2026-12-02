@@ -103,7 +103,7 @@ An error prints `error: <code>: <message> (<details>)`; with `--json` it is `{"e
 | `pixabay_not_configured` | a settings change asked for Pixabay stock without a key (the CLI never does this) | tell the owner; it is not a CLI problem |
 | `stock_unavailable` | stock search failed (a job failure shown by `status`) | retry later |
 | `clip_unavailable` | a chosen clip could not be fetched (a job failure) | retry later, or change the keywords |
-| `verification_failed` | the render failed its checks (a job failure) | run `render` again; if it repeats, report the render id |
+| `verification_failed` | the render failed its checks (a job failure) | set other keywords (or edit the clip), then `render` again; if it repeats, report the render id |
 | `upstream_unavailable` | an outside service is down | retry later |
 | `internal_error` | a server fault | retry once; then report the `request_id` |
 
@@ -134,7 +134,8 @@ or written).
 - A timeout means "still running", not "failed": check `saveclock status <id>`.
 - A project that ends `failed` shows its reason in `status <id>`. `keywords set` only works on a
   project that already has a draft (`conflict` / `no_plan_yet` otherwise), so it is **not** a
-  recovery after a failed first draft.
+  recovery after a failed first draft. After a failed **render** it is the recovery: set other
+  keywords, wait for the draft, then `render` again.
   - `no_usable_clips`: the first draft found no usable stock footage. Start again with
     `saveclock new` and `--keywords` of your own (5 to 8 short phrases).
   - `stock_unavailable`: stock search failed; retry later with a new `saveclock new`.

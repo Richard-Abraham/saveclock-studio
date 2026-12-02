@@ -6,6 +6,7 @@ import pytest
 
 from saveclock.adapters.blobstore.blob_keys import mezz_key, raw_key
 from saveclock.adapters.ffmpeg import Tools, build_mezz, probe_video
+from saveclock.domain.ranking import RankedClip
 from saveclock.domain.video_checks import video_checks
 from saveclock.domain.windows import Window
 from saveclock.errors import ClipUnavailable
@@ -183,3 +184,47 @@ async def test_lazy_normalize_one_refuses_what_has_no_window_or_no_source(footag
             provider="pexels",
             provider_id=vetted.ranked[1].provider_id,
         )
+
+
+def _replace_source(f: Footage, tools: Tools, clip: RankedClip, *vf: str, colour: str) -> None:
+    """The clip's source after ranking: one colour, the window's length, `vf` on top."""
+    seconds = clip.window.start_s + clip.window.frames / 30 + 1
+    out = make(
+        tools,
+        f.ctx.blobs.local_path(raw_key(f.pid, "pexels", clip.provider_id)).parent / "new.mp4",
+        *vf,
+        *("-c:v", "libx264", "-preset", "ultrafast", "-g", "30", "-pix_fmt", "yuv420p", "-an"),
+        pre=["-f", "lavfi", "-i", f"color=c={colour}:s=1080x1920:r=30:d={seconds}"],
+    )
+    f.ctx.blobs.put(
+        raw_key(f.pid, "pexels", clip.provider_id), [out.read_bytes()], max_bytes=1 << 26
+    )
+    out.unlink()
+
+
+async def test_a_dark_clip_is_rejected_and_the_next_ranked_one_takes_its_place(
+    footage: Footage, ffmpeg_tools: Tools
+) -> None:
+    f = await ranked_footage(footage)
+    ranked = (await f.vet()).ranked
+    _replace_source(f, ffmpeg_tools, ranked[0], colour="black")
+    done = await normalize_topk(f.deps, user_id=OWNER, project_id=f.pid, ranked=ranked, cuts=3)
+    assert [d.provider_id for d in done] == [c.provider_id for c in ranked[1:]]
+    row = await f.by_id(ranked[0].provider_id.removeprefix("fake-"))
+    assert (row.status, row.reject_reason) == ("rejected_quality", "too_dark")
+    assert not f.ctx.blobs.exists(mezz_key(f.pid, "pexels", ranked[0].provider_id))
+
+
+@pytest.mark.parametrize(("black_frames", "kept"), [(3, True), (5, True), (6, False)])
+async def test_a_short_black_run_is_kept_up_to_the_render_checks_limit(
+    footage: Footage, ffmpeg_tools: Tools, black_frames: int, kept: bool
+) -> None:
+    f = await ranked_footage(footage)
+    best = (await f.vet()).ranked[0]
+    first = round(best.window.start_s * 30) + 10
+    box = f"drawbox=t=fill:color=black:enable='between(n,{first},{first + black_frames - 1})'"
+    _replace_source(f, ffmpeg_tools, best, "-vf", box, colour="red")
+    done = await normalize_topk(f.deps, user_id=OWNER, project_id=f.pid, ranked=[best], cuts=1)
+    assert bool(done) is kept
+    row = await f.by_id(best.provider_id.removeprefix("fake-"))
+    assert row.reject_reason == (None if kept else "too_dark")

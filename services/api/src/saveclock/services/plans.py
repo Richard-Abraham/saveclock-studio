@@ -77,6 +77,7 @@ PATCHABLE = (
     ProjectStatus.DRAFT_READY.value,
     ProjectStatus.READY.value,
     ProjectStatus.RENDERING.value,
+    ProjectStatus.FAILED_RENDER.value,
 )
 
 
@@ -500,13 +501,14 @@ async def _local_edit(
         values={"flags": {**project.flags, "pool_exhausted": built.pool_exhausted}},
     )
     moved = False
-    if project.status == ProjectStatus.READY.value:  # the previous render stays downloadable
+    # the previous render (ready or failed, with its report) stays
+    if project.status in (ProjectStatus.READY.value, ProjectStatus.FAILED_RENDER.value):
         moved = await project_state.transition(
             session,
             publisher,
             user_id=user_id,
             project_id=project.id,
-            from_=ProjectStatus.READY.value,
+            from_=project.status,
             to=ProjectStatus.DRAFT_READY.value,
             commit=False,
         )
@@ -531,7 +533,7 @@ async def _fetch_edit(
         raise _refused(exc) from exc
     if project.status == ProjectStatus.RENDERING.value:
         raise Conflict(ConflictReason.RENDER_ACTIVE)  # P6-11: the one job rule
-    if project.status != ProjectStatus.DRAFT_READY.value:
+    if project.status not in (ProjectStatus.DRAFT_READY.value, ProjectStatus.FAILED_RENDER.value):
         raise Conflict(ConflictReason.WRONG_STATE)
     keywords = clean_keywords(op.keywords)
     if not keywords:
@@ -548,7 +550,7 @@ async def _fetch_edit(
         publisher,
         user_id=user_id,
         project_id=project.id,
-        from_=ProjectStatus.DRAFT_READY.value,
+        from_=project.status,
         to=ProjectStatus.PLANNING.value,
         commit=False,
     )

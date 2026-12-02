@@ -104,3 +104,26 @@ async def test_the_earlier_stages_of_the_hook_are_untouched(renderer: Renders) -
     await renderer.kill_job(djob)
     assert await d.status(pid) == ("failed_plan", "retries_exhausted")
     assert (await d.sql("SELECT count(*) FROM renders"))[0][0] == 0
+
+
+async def test_after_an_edit_a_new_render_uses_the_new_plan_and_the_failed_one_stays(
+    renderer: Renders,
+) -> None:
+    d = renderer.draft
+    pid, failed, job = await running_render(renderer, BLOCKED)
+    await renderer.kill_job(job)
+    assert await d.status(pid) == ("failed_render", "verification_failed")
+    r = await d.client.patch(
+        f"/api/v1/projects/{pid}/plan",
+        json={"base_version": 1, "ops": [{"op": "set_density", "level": -1}]},
+    )
+    assert (r.status_code, r.json()["version"]) == (200, 2)
+    rid = await renderer.ready(pid)
+    versions = await d.sql(
+        "SELECT r.id, p.version FROM renders r JOIN edit_plans p ON p.id = r.edit_plan_id "
+        "WHERE r.project_id = $1",
+        pid,
+    )
+    assert {UUID(str(v[0])): v[1] for v in versions} == {failed: 1, rid: 2}
+    old = await renderer.render_row(failed)
+    assert (old["state"], json.loads(old["v"])) == ("failed", BLOCKED)

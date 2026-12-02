@@ -24,6 +24,7 @@ from saveclock.config import (
     VET_HOLD_S,
     Settings,
 )
+from saveclock.services.normalize import BLACK_TIMEOUT_S
 from saveclock.workers import analysis as analysis_worker
 from saveclock.workers import draft as draft_worker
 from saveclock.workers import ingest as ingest_worker
@@ -63,6 +64,8 @@ def test_the_draft_limit_sits_between_the_slot_wait_and_the_slot_ttl() -> None:
 def test_the_draft_actor_uses_the_limit_and_a_hold_never_outlives_the_slot() -> None:
     assert draft_worker.TIME_LIMIT_MS == DRAFT_LIMIT_S * 1000
     assert max(VET_HOLD_S, NORMALIZE_HOLD_S) < HEAVY_TTL_S
+    encode_and_probes = 120 + 3 * PROBE_TIMEOUT_S
+    assert encode_and_probes + BLACK_TIMEOUT_S <= NORMALIZE_HOLD_S
 
 
 def test_the_render_slot_outlives_the_limit_which_outlives_the_ffmpeg_child() -> None:

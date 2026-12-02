@@ -102,18 +102,18 @@ def parse_loudness(stderr: str) -> tuple[float | None, float | None]:
     return (float(lufs[-1]) if lufs else None, float(peak[-1]) if peak else None)
 
 
-def _filter_stderr(tools: Tools, path: Path, vf: str) -> str:
+def _filter_stderr(tools: Tools, path: Path, vf: str, timeout_s: float = FILTER_TIMEOUT_S) -> str:
     cmd = ffmpeg_cmd(
         tools,
         *("-loglevel", "info", "-f", MP4_FMT, "-i", str(path)),
         *("-map", "0:v:0", "-vf", vf, "-an", "-f", "null", "-"),
     )
-    return run(cmd, FILTER_TIMEOUT_S).stderr
+    return run(cmd, timeout_s).stderr
 
 
-def blackdetect(tools: Tools, path: Path) -> list[int]:
+def blackdetect(tools: Tools, path: Path, timeout_s: float = FILTER_TIMEOUT_S) -> list[int]:
     """QM-070: black runs of 2 frames or more, as frame counts."""
-    return parse_black(_filter_stderr(tools, path, BLACK_VF))
+    return parse_black(_filter_stderr(tools, path, BLACK_VF, timeout_s))
 
 
 def freezedetect(tools: Tools, path: Path, total_s: float) -> list[float]:

@@ -3534,7 +3534,7 @@
         ]
       },
       "patch": {
-        "description": "Apply `ops` to the working version: 200 with the new plan. A replan-local edit is\nsynchronous and always allowed; `set_keywords` (exactly one op, project `draft_ready`) starts\na replan job and answers 202 `{job_id}`; while a render runs it is 409 `conflict`.",
+        "description": "Apply `ops` to the working version: 200 with the new plan. A replan-local edit is\nsynchronous and always allowed; `set_keywords` (exactly one op, project `draft_ready` or\n`failed_render`) starts\na replan job and answers 202 `{job_id}`; while a render runs it is 409 `conflict`.",
         "operationId": "patch_plan",
         "parameters": [
           {

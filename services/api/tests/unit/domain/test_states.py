@@ -33,11 +33,16 @@ DIAGRAM = [
     ("canceled", "validating"),
     ("rejected", "uploading"),
 ]
-ADDITIONS = [("validating", "failed_analysis"), ("canceled", "uploading")]  # P4-7, P4-13
+ADDITIONS = [
+    ("validating", "failed_analysis"),  # P4-7
+    ("canceled", "uploading"),  # P4-13
+    ("failed_render", "draft_ready"),  # plan 013
+    ("failed_render", "planning"),  # plan 013
+]
 LIVE = [s.value for s in ProjectStatus if s is not ProjectStatus.DELETED]
 
 
-def test_edges_are_the_diagram_plus_the_two_documented_additions() -> None:
+def test_edges_are_the_diagram_plus_the_documented_additions() -> None:
     not_deleted = {e for e in ALLOWED if e[1] != "deleted"}
     assert not_deleted == set(DIAGRAM) | set(ADDITIONS)
 

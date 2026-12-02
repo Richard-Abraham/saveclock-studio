@@ -399,7 +399,7 @@ Execution order and cost (cheap to expensive):
 | 5 | Frame count and duration | QM-062/063 | Block if >1 frame off | same |
 | 6 | Cut positions vs plan | QM-064/065 | Block if >1 frame off | Re-render with a fresh segment cache; log |
 | 7 | (at Mode A remux) A/V offset, drift, video-copy integrity | QM-067/068/087 | Block >33.3 ms or any video packet differing from the master | Retry remux; open incident if it repeats |
-| 8 | Black / frozen frames | QM-070/071 | Block ≥6 black frames or ≥1.5 s frozen; Warn below | Replace offending clip and re-render the affected span |
+| 8 | Black / frozen frames | QM-070/071 | Block ≥6 black frames or ≥1.5 s frozen; Warn below | Replace offending clip and re-render the affected span. Plan 013: a mezzanine with a Block-long black run is rejected before planning (`too_dark`), and a project in `failed_render` takes new keywords or an edit, then a new render |
 | 9 | Unplanned cuts (per-render internal-cut check) | QM-066 | Warn | Log; counted for the QM-036 audit |
 | 10 | Loudness / silence (on the song segment, at remux) | QM-073/074 | Warn | Log; show the platform-loudness warning on the export screen; audio never altered |
 | 11 | VMAF/SSIM (sampled) | QM-072 (deferred, Rev 3.3) | – | not run in the MVP |

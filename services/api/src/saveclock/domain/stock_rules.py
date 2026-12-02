@@ -26,6 +26,7 @@ class RejectReason(StrEnum):
     FFPROBE_FAILED = "ffprobe_failed"
     NO_CUT_FREE_WINDOW = "no_cut_free_window"
     BLURRY = "blurry"
+    TOO_DARK = "too_dark"
 
 
 @dataclass(frozen=True)

@@ -412,3 +412,62 @@ async def test_a_failed_replan_restores_the_keywords_of_the_stored_plan(draft: D
     assert await draft.status(pid) == ("draft_ready", "lock_conflict")
     opts = json.loads((await draft.sql("SELECT options FROM projects WHERE id = $1", pid))[0][0])
     assert opts["keywords_override"] == ["red"]
+
+
+async def _failed_render(draft: Draft) -> UUID:
+    pid = await draft.drafted()
+    await draft.freeze(pid)  # a render freezes its plan
+    await draft.sql(
+        "UPDATE projects SET status = 'failed_render', status_reason = 'verification_failed' "
+        "WHERE id = $1",
+        pid,
+    )
+    return pid
+
+
+async def test_new_keywords_after_a_failed_render_start_a_replan(draft: Draft) -> None:
+    pid = await _failed_render(draft)
+    r = await patch(draft, pid, 1, {"op": "set_keywords", "keywords": ["red", "green"]})
+    assert r.status_code == 202, r.text
+    assert await draft.status(pid) == ("planning", None)
+    await run_draft(draft.ctx, UUID(r.json()["job_id"]), OWNER, mode="replan")
+    assert await draft.status(pid) == ("draft_ready", None)
+    assert (await draft.plan(pid)).version == 2  # the frozen plan of the failed render stays
+
+
+async def test_an_edit_after_a_failed_render_returns_the_project_to_draft_ready(
+    draft: Draft,
+) -> None:
+    pid = await _failed_render(draft)
+    r = await patch(draft, pid, 1, {"op": "set_density", "level": 1})
+    assert (r.status_code, r.json()["version"]) == (200, 2)
+    assert await draft.status(pid) == ("draft_ready", None)
+
+
+async def test_a_failed_analysis_still_refuses_both_edits(draft: Draft) -> None:
+    pid = await draft.drafted()
+    await draft.sql("UPDATE projects SET status = 'failed_analysis' WHERE id = $1", pid)
+    for op in ({"op": "set_keywords", "keywords": ["red"]}, {"op": "set_density", "level": 1}):
+        r = await patch(draft, pid, 1, op)
+        assert (r.status_code, r.json()["error"]["details"]["reason"]) == (409, "wrong_state")
+
+
+async def test_a_failed_replan_after_a_failed_render_keeps_the_old_plan_and_keywords(
+    draft: Draft,
+) -> None:
+    pid = await draft.drafted(keywords_override=["red"])
+    await patch(draft, pid, 1, {"op": "lock_clip", "cut_index": 1, "locked": True})
+    rows = await draft.sql("SELECT id, plan FROM edit_plans")
+    data = json.loads(rows[0][1])
+    data["cuts"][1]["clip"]["mezzanine_frames"] = 1  # the lock can no longer be kept
+    await draft.sql(
+        "UPDATE edit_plans SET plan = $1::jsonb WHERE id = $2", json.dumps(data), rows[0][0]
+    )
+    await draft.sql("UPDATE projects SET status = 'failed_render' WHERE id = $1", pid)
+    r = await patch(draft, pid, 1, {"op": "set_keywords", "keywords": ["blue"]})
+    assert r.status_code == 202, r.text
+    await run_draft(draft.ctx, UUID(r.json()["job_id"]), OWNER, mode="replan")
+    assert await draft.status(pid) == ("draft_ready", "lock_conflict")
+    assert len(await draft.sql("SELECT 1 FROM edit_plans")) == 1
+    opts = json.loads((await draft.sql("SELECT options FROM projects WHERE id = $1", pid))[0][0])
+    assert opts["keywords_override"] == ["red"]
